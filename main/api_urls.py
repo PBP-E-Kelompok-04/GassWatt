@@ -28,9 +28,9 @@ urlpatterns = [
     path("admin/faq/", api_views.admin_faq_list, name="admin-faq-list"),
     path("admin/faq/<int:faq_id>/", api_views.admin_faq_detail, name="admin-faq-detail"),
 
-    path("sessions/", views.SessionAPI.as_view(), name="sessions"),            # POST login, DELETE logout
-    path("users/", views.UsersAPI.as_view(), name="users"),                    # POST register
-    path("users/me/", views.MeAPI.as_view(), name="me"),                       # GET, PATCH, DELETE
-    path("users/me/password/", views.PasswordAPI.as_view(), name="password"),  # PUT
-    path("validate-field/", views.ValidateFieldAPI.as_view(), name="validate_field"),
+    path("sessions/", api_views.session_api, name="sessions"),                 # POST login, DELETE logout
+    path("users/",api_views.users_api, name="users"),                         # POST register
+    path("users/me/",api_views.me_api, name="me"),                            # GET, PUT, PATCH, DELETE
+    path("users/me/password/",api_views.password_api, name="password"),       # PUT, PATCH
+    path("validate-field/",api_views.validate_field_api, name="validate_field"),
 ]

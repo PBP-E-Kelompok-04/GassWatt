@@ -8,9 +8,9 @@
 
 {% block content %}
 <section class="profile-page" id="profilePage"
-         data-url-username="{% url 'main:update_username' %}"
-         data-url-avatar="{% url 'main:update_avatar' %}"
-         data-url-password="{% url 'main:change_password' %}">
+         data-url-username="{% url 'api:me' %}"
+         data-url-avatar="{% url 'api:me' %}"
+         data-url-password="{% url 'api:password' %}">
 
     <div class="profile-card">
         <h2>Foto Profil</h2>

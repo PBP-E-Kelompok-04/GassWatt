@@ -46,6 +46,7 @@ INSTALLED_APPS = [
     'django.contrib.staticfiles',
     'main',
     'rest_framework',
+    'corsheaders',
 ]
 
 MIDDLEWARE = [
@@ -57,6 +58,7 @@ MIDDLEWARE = [
     'django.contrib.auth.middleware.AuthenticationMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
+    'corsheaders.middleware.CorsMiddleware',
 ]
 
 ROOT_URLCONF = 'GassWatt.urls'
@@ -164,3 +166,6 @@ REST_FRAMEWORK = {
 CSRF_TRUSTED_ORIGINS = [
     "https://arya-dwipa-gasswatt.pws.cs.ui.ac.id",
 ]
+
+CORS_ALLOWED_ORIGIN_REGEXES = [r"^http://localhost:\d+$"]
+CORS_ALLOW_CREDENTIALS = True

@@ -8,6 +8,8 @@ from rest_framework.permissions import IsAuthenticated, AllowAny
 from rest_framework.response import Response
 from django.contrib.auth import get_user_model
 from django.db.models import Sum, Max
+from datetime import timedelta
+from django.utils import timezone
 
 from main.views.view_dashboard import (
     _sync_daily_emission_logs,
@@ -739,10 +741,34 @@ def admin_dashboard_summary(request):
     active_users = User.objects.filter(is_active=True).count()
     total_faqs = FAQ.objects.count()
 
-    transport_co2 = TransportationSurvey.objects.aggregate(total=Sum("daily_emission_co2"))["total"] or 0.0
-    electricity_co2 = ElectricitySurvey.objects.aggregate(total=Sum("daily_emission_co2"))["total"] or 0.0
-    reusable_co2 = ReusableItemSurvey.objects.aggregate(total=Sum("daily_emission_co2"))["total"] or 0.0
+    transport_co2 = float(
+        TransportationSurvey.objects.aggregate(total=Sum("daily_emission_co2"))["total"] or 0.0
+    )
+    electricity_co2 = float(
+        ElectricitySurvey.objects.aggregate(total=Sum("daily_emission_co2"))["total"] or 0.0
+    )
+    reusable_co2 = float(
+        ReusableItemSurvey.objects.aggregate(total=Sum("daily_emission_co2"))["total"] or 0.0
+    )
     total_emission = round(transport_co2 + electricity_co2 + reusable_co2, 2)
+
+    today = timezone.localdate()
+    trend = []
+    for i in range(6, -1, -1):
+        day = today - timedelta(days=i)
+        day_trans = float(
+            TransportationSurvey.objects.filter(created_at__date=day).aggregate(t=Sum("daily_emission_co2"))["t"] or 0.0
+        )
+        day_elec = float(
+            ElectricitySurvey.objects.filter(created_at__date=day).aggregate(t=Sum("daily_emission_co2"))["t"] or 0.0
+        )
+        day_reuse = float(
+            ReusableItemSurvey.objects.filter(created_at__date=day).aggregate(t=Sum("daily_emission_co2"))["t"] or 0.0
+        )
+        trend.append({
+            "label": day.strftime("%d/%m"),
+            "emission": round(day_trans + day_elec + day_reuse, 2),
+        })
 
     return Response({
         "status": "success",
@@ -756,6 +782,7 @@ def admin_dashboard_summary(request):
                 "electricity": round(electricity_co2, 2),
                 "reusable": round(reusable_co2, 2),
             },
+            "trend": trend,
         },
     })
 

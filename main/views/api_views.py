@@ -14,6 +14,7 @@ from main.views.view_dashboard import (
     get_dashboard_recommendations,
     get_emission_dashboard_data,
     get_weekly_target_summary,
+    daily_energy_chart_api,
 )
 
 from main.models import (
@@ -842,3 +843,8 @@ def admin_faq_detail(request, faq_id):
             {"status": "success", "message": "FAQ berhasil dihapus."},
             status=status.HTTP_200_OK,
         )
+
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
+def electricity_chart(request):
+    return daily_energy_chart_api(request)

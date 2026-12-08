@@ -11,6 +11,7 @@ urlpatterns = [
     path("transportations/<uuid:survey_id>/", api_views.transportation_detail, name="transportation-detail"),
     path("electricity/", api_views.electricity_list, name="electricity-list"),
     path("electricity/<uuid:survey_id>/", api_views.electricity_detail, name="electricity-detail"),
+    path("electricity/chart/", api_views.electricity_chart, name="electricity-chart"),
     path("reusable/", api_views.reusable_list, name="reusable-list"),
     path("reusable/<uuid:survey_id>/", api_views.reusable_detail, name="reusable-detail"),
     path("faq/", api_views.faq_list, name="faq-list"),

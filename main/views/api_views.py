@@ -578,26 +578,18 @@ def faq_detail(request, faq_id):
     faq = get_object_or_404(FAQ, id=faq_id)
 
     if request.method == "GET":
-        if not faq.is_active and not IsAdmin().has_permission(request, None):
+        if not faq.is_active and not request.user.is_superuser:
             return Response(
-                {
-                    "status": "error",
-                    "message": "FAQ tidak ditemukan."
-                },
+                {"status": "error", "message": "FAQ tidak ditemukan."},
                 status=status.HTTP_404_NOT_FOUND,
             )
+        return Response({"status": "success", "data": FAQSerializer(faq).data})
 
-        serializer = FAQSerializer(faq)
-        return Response({"status": "success", "data": serializer.data})
-    
-    if not IsAdmin().has_permission(request, None):
+    if not request.user.is_superuser:
         return Response(
-                {
-                    "status": "error",
-                    "message": "Hanya admin yang dapat mengelola FAQ.",
-                },
-                status=status.HTTP_403_FORBIDDEN,
-            )
+            {"status": "error", "message": "Hanya admin yang dapat mengelola FAQ."},
+            status=status.HTTP_403_FORBIDDEN,
+        )
 
     if request.method in ("PUT", "PATCH"):
         serializer = FAQSerializer(

@@ -6,7 +6,7 @@ from rest_framework.decorators import (
 )
 from rest_framework.permissions import IsAuthenticated, AllowAny
 from rest_framework.response import Response
-from django.contrib.auth.models import User
+from django.contrib.auth import get_user_model
 from django.db.models import Sum, Max
 
 from main.views.view_dashboard import (
@@ -14,6 +14,7 @@ from main.views.view_dashboard import (
     get_dashboard_recommendations,
     get_emission_dashboard_data,
     get_weekly_target_summary,
+    daily_energy_chart_api,
 )
 
 from main.models import (
@@ -35,6 +36,198 @@ from main.serializers import (
 )
 
 from main.weather_logic import WeatherServiceError, search_locations, get_weather
+
+import time
+
+from django.contrib.auth import login, logout, update_session_auth_hash
+from django.db import IntegrityError, transaction
+from django.urls import reverse
+from django.views.decorators.cache import never_cache
+from rest_framework.decorators import authentication_classes, parser_classes
+from rest_framework.exceptions import NotAuthenticated, PermissionDenied
+from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
+
+from main.serializers import (
+    NON_FIELD, ChangePasswordSerializer, LoginSerializer, RegisterSerializer,
+    UpdateAvatarSerializer, UpdateUsernameSerializer, UserSerializer,
+    ValidateFieldSerializer,
+)
+
+from main.permissions import IsAdmin
+
+from rest_framework.authtoken.models import Token
+
+User = get_user_model()
+
+USER_DASHBOARD_URL = "main:show_dashboard"
+ADMIN_DASHBOARD_URL = "main:admin_dashboard"
+LOGIN_URL = "main:show_login"
+DEFAULT_PFP = "default.jpg"
+
+
+# ---------- /api/sessions/  (login = create session, logout = delete session) ----------
+@never_cache
+@api_view(["POST", "DELETE"])
+@permission_classes([AllowAny])
+def session_api(request):
+    if request.method == "POST":
+        if request.user.is_authenticated:
+            raise PermissionDenied()
+        s = LoginSerializer(data=request.data, context={"request": request})
+        if not s.is_valid():
+            return Response(
+                {"ok": False, "errors": s.errors},
+                status=401 if NON_FIELD in s.errors else 400)
+        user = s.validated_data["user"]
+        login(request._request, user)  # kept: the web pages use the session cookie
+        token, _ = Token.objects.get_or_create(user=user)
+        target = ADMIN_DASHBOARD_URL if (user.is_staff or user.is_superuser) else USER_DASHBOARD_URL
+        return Response(
+            {
+                "ok": True,
+                "token": token.key,
+                "redirect_url": reverse(target),
+                "user": UserSerializer(user).data,
+            },
+            status=status.HTTP_201_CREATED)
+
+    # DELETE (logout)
+    if not request.user.is_authenticated:
+        raise NotAuthenticated()
+    Token.objects.filter(user=request.user).delete()  # revoke the app's token
+    logout(request._request)
+    return Response({"ok": True, "redirect_url": reverse(LOGIN_URL)})
+
+
+# ---------- /api/users/  (create user = register) ----------
+@never_cache
+@api_view(["POST"])
+@permission_classes([AllowAny])
+def users_api(request):
+    if request.user.is_authenticated:
+        raise PermissionDenied()
+    s = RegisterSerializer(data=request.data)
+    if not s.is_valid():
+        return Response({"ok": False, "errors": s.errors}, status=400)
+    try:
+        with transaction.atomic():
+            s.save()
+    except IntegrityError:
+        return Response(
+            {"ok": False, "errors": {NON_FIELD: ["Username atau email sudah terdaftar."]}},
+            status=status.HTTP_409_CONFLICT)
+    return Response(
+        {"ok": True, "message": "Akun telah dibuat. Anda bisa login.", "redirect_url": reverse(LOGIN_URL)},
+        status=status.HTTP_201_CREATED)
+
+
+# ---------- /api/validate-field/ ----------
+@api_view(["POST"])
+@authentication_classes([])
+@permission_classes([AllowAny])
+def validate_field_api(request):
+    s = ValidateFieldSerializer(data=request.data)
+    if not s.is_valid():
+        return Response({"ok": False, "errors": s.errors}, status=400)
+    found = s.validated_data["found"]
+    field = s.validated_data["field"]
+    return Response({"ok": not found, "errors": {field: found} if found else {}})
+
+
+# ---------- /api/users/me/  (read, update, delete own account) ----------
+def _update_me(request):
+    has_username = "username" in request.data
+    has_pfp = "pfp" in request.data
+    if not (has_username or has_pfp):
+        return Response(
+            {"ok": False, "errors": {NON_FIELD: ["Tidak ada data untuk diubah."]}}, status=400)
+
+    ctx = {"request": request}
+    errors = {}
+    s_user = UpdateUsernameSerializer(data=request.data, context=ctx) if has_username else None
+    s_pfp = UpdateAvatarSerializer(data=request.data, context=ctx) if has_pfp else None
+    if s_user and not s_user.is_valid():
+        errors.update(s_user.errors)
+    if s_pfp and not s_pfp.is_valid():
+        errors.update(s_pfp.errors)
+    if errors:
+        return Response({"ok": False, "errors": errors}, status=400)
+
+    user = request.user
+    out = {"ok": True}
+
+    if s_user:
+        user.username = s_user.validated_data["username"]
+        try:
+            with transaction.atomic():
+                user.save(update_fields=["username"])
+        except IntegrityError:
+            return Response(
+                {"ok": False, "errors": {"username": ["Username sudah diambil."]}}, status=400)
+        out["username"] = user.username
+
+    if s_pfp:
+        old_name = user.pfp.name if user.pfp else None
+        content = s_pfp.validated_data["pfp"]
+        user.pfp.save(content.name, content, save=True)
+        if old_name and old_name != DEFAULT_PFP:   # never delete the shared default
+            user.pfp.storage.delete(old_name)
+        out["url"] = f"{user.pfp.url}?v={int(time.time())}"
+
+    out["message"] = (
+        "Profil berhasil diubah." if (s_user and s_pfp)
+        else "Username berhasil diubah." if s_user
+        else "Foto profil berhasil diubah.")
+    return Response(out)
+
+
+def _delete_me(request):
+    # Require the password so a hijacked session can't delete the account.
+    if not request.user.check_password(request.data.get("password", "")):
+        return Response(
+            {"ok": False, "errors": {"password": ["Password salah."]}}, status=400)
+    user = request.user
+    old_name = user.pfp.name if getattr(user, "pfp", None) else None
+    logout(request._request)
+    user.delete()
+    if old_name and old_name != DEFAULT_PFP:
+        try:
+            user.pfp.storage.delete(old_name)
+        except Exception:
+            pass
+    return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+@api_view(["GET", "PUT", "PATCH", "DELETE"])
+@permission_classes([IsAuthenticated])
+@parser_classes([MultiPartParser, FormParser, JSONParser])
+def me_api(request):
+    if request.method == "GET":
+        return Response({"ok": True, "user": UserSerializer(request.user).data})
+    if request.method in ("PUT", "PATCH"):
+        return _update_me(request)
+    return _delete_me(request)
+
+
+# ---------- /api/users/me/password/ ----------
+@api_view(["PUT", "PATCH"])
+@permission_classes([IsAuthenticated])
+@parser_classes([JSONParser, FormParser, MultiPartParser])
+def password_api(request):
+    s = ChangePasswordSerializer(data=request.data, context={"request": request})
+    if not s.is_valid():
+        return Response({"ok": False, "errors": s.errors}, status=400)
+    request.user.set_password(s.validated_data["new_password1"])
+    request.user.save(update_fields=["password"])
+    update_session_auth_hash(request._request, request.user)
+    Token.objects.filter(user=request.user).delete()
+    token = Token.objects.create(user=request.user)
+    return Response({
+        "ok": True,
+        "message": "Password berhasil diubah.",
+        "token": token.key,
+    })
+
 
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
@@ -350,7 +543,7 @@ def faq_list(request):
         serializer = FAQSerializer(faqs, many=True)
         return Response({"status": "success", "data": serializer.data})
 
-    if not request.user.is_authenticated or not request.user.is_superuser:
+    if not IsAdmin().has_permission(request, None):
         return Response(
             {
                 "status": "error",
@@ -540,14 +733,8 @@ def weather_location_activate(request, location_id):
 
 
 @api_view(["GET"])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsAdmin])
 def admin_dashboard_summary(request):
-    if not request.user.is_superuser:
-        return Response(
-            {"status": "error", "message": "Akses ditolak. Khusus Admin."},
-            status=status.HTTP_403_FORBIDDEN,
-        )
-
     total_users = User.objects.count()
     active_users = User.objects.filter(is_active=True).count()
     total_faqs = FAQ.objects.count()
@@ -574,14 +761,8 @@ def admin_dashboard_summary(request):
 
 
 @api_view(["GET"])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsAdmin])
 def admin_user_list(request):
-    if not request.user.is_superuser:
-        return Response(
-            {"status": "error", "message": "Akses ditolak. Khusus Admin."},
-            status=status.HTTP_403_FORBIDDEN,
-        )
-
     query = request.query_params.get("q", "").strip()
     users = User.objects.all().order_by("-date_joined")
     if query:
@@ -592,14 +773,8 @@ def admin_user_list(request):
 
 
 @api_view(["DELETE"])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsAdmin])
 def admin_user_delete(request, user_id):
-    if not request.user.is_superuser:
-        return Response(
-            {"status": "error", "message": "Akses ditolak. Khusus Admin."},
-            status=status.HTTP_403_FORBIDDEN,
-        )
-
     if request.user.id == user_id:
         return Response(
             {"status": "error", "message": "Tidak dapat menghapus akun sendiri."},
@@ -615,14 +790,8 @@ def admin_user_delete(request, user_id):
 
 
 @api_view(["GET", "POST"])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsAdmin])
 def admin_faq_list(request):
-    if not request.user.is_superuser:
-        return Response(
-            {"status": "error", "message": "Akses ditolak. Khusus Admin."},
-            status=status.HTTP_403_FORBIDDEN,
-        )
-
     if request.method == "GET":
         faqs = FAQ.objects.all().order_by("order")
         serializer = AdminFAQSerializer(faqs, many=True)
@@ -648,14 +817,8 @@ def admin_faq_list(request):
 
 
 @api_view(["GET", "PUT", "PATCH", "DELETE"])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsAdmin])
 def admin_faq_detail(request, faq_id):
-    if not request.user.is_superuser:
-        return Response(
-            {"status": "error", "message": "Akses ditolak. Khusus Admin."},
-            status=status.HTTP_403_FORBIDDEN,
-        )
-
     faq = get_object_or_404(FAQ, id=faq_id)
 
     if request.method == "GET":
@@ -687,3 +850,8 @@ def admin_faq_detail(request, faq_id):
             {"status": "success", "message": "FAQ berhasil dihapus."},
             status=status.HTTP_200_OK,
         )
+
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
+def electricity_chart(request):
+    return daily_energy_chart_api(request)

@@ -37,16 +37,22 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     async function send(method, url, formData) {
+        let res;
         try {
-            const res = await fetch(url, {
+            res = await fetch(url, {
                 method: method,
                 headers: { "X-CSRFToken": csrf, "X-Requested-With": "XMLHttpRequest" },
                 body: formData,
                 credentials: "same-origin",
             });
+        } catch {
+            return { ok: false, error: "Tidak dapat terhubung ke server. Periksa koneksi Anda." };
+        }
+        try {
             return await res.json();
         } catch {
-            return { ok: false, error: "Terjadi kesalahan jaringan atau server." };
+            // e.g. an HTML 403/404/405/500 page instead of JSON
+            return { ok: false, error: "Server memberi respons tidak valid (" + res.status + ")." };
         }
     }
 

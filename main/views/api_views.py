@@ -55,6 +55,8 @@ from main.serializers import (
 
 from main.permissions import IsAdmin
 
+from rest_framework.authtoken.models import Token
+
 User = get_user_model()
 
 USER_DASHBOARD_URL = "main:show_dashboard"
@@ -77,15 +79,22 @@ def session_api(request):
                 {"ok": False, "errors": s.errors},
                 status=401 if NON_FIELD in s.errors else 400)
         user = s.validated_data["user"]
-        login(request._request, user)
+        login(request._request, user)  # kept: the web pages use the session cookie
+        token, _ = Token.objects.get_or_create(user=user)
         target = ADMIN_DASHBOARD_URL if (user.is_staff or user.is_superuser) else USER_DASHBOARD_URL
         return Response(
-            {"ok": True, "redirect_url": reverse(target), "user": UserSerializer(user).data},
+            {
+                "ok": True,
+                "token": token.key,
+                "redirect_url": reverse(target),
+                "user": UserSerializer(user).data,
+            },
             status=status.HTTP_201_CREATED)
 
-    # DELETE
+    # DELETE (logout)
     if not request.user.is_authenticated:
         raise NotAuthenticated()
+    Token.objects.filter(user=request.user).delete()  # revoke the app's token
     logout(request._request)
     return Response({"ok": True, "redirect_url": reverse(LOGIN_URL)})
 
@@ -211,7 +220,13 @@ def password_api(request):
     request.user.set_password(s.validated_data["new_password1"])
     request.user.save(update_fields=["password"])
     update_session_auth_hash(request._request, request.user)
-    return Response({"ok": True, "message": "Password berhasil diubah."})
+    Token.objects.filter(user=request.user).delete()
+    token = Token.objects.create(user=request.user)
+    return Response({
+        "ok": True,
+        "message": "Password berhasil diubah.",
+        "token": token.key,
+    })
 
 
 @api_view(["GET"])

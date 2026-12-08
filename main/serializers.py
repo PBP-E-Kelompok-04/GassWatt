@@ -35,7 +35,7 @@ def _field_errors(field_name, value):
     return []
 
 
-def _username_errors(username):
+def _username_errors(username, exclude_pk=None):
     if not username:
         return ["Username dibutuhkan."]
     if "@" in username:
@@ -45,7 +45,7 @@ def _username_errors(username):
     model_errors = _field_errors("username", username)
     if model_errors:
         return model_errors
-    if User.objects.filter(username__iexact=username).exists():
+    if User.objects.filter(username__iexact=username).exclude(pk=exclude_pk).exists():
         return ["Username sudah diambil."]
     return []
 
@@ -192,19 +192,10 @@ class UpdateUsernameSerializer(serializers.Serializer):
 
     def validate_username(self, value):
         username = _s(value)
-
-        if not (USERNAME_MIN <= len(username) <= USERNAME_MAX):
-            raise serializers.ValidationError(
-                f"Username harus berjumlah {USERNAME_MIN}-{USERNAME_MAX} karakter.")
-        try:
-            ASCIIUsernameValidator()(username)
-        except DjangoValidationError:
-            raise serializers.ValidationError(
-                "Hanya huruf, angka and @ . + - _ diperbolehkan.")
-
         user = self.context["request"].user
-        if User.objects.filter(username__iexact=username).exclude(pk=user.pk).exists():
-            raise serializers.ValidationError("Username sudah diambil.")
+        errors = _username_errors(username, exclude_pk=user.pk)
+        if errors:
+            raise serializers.ValidationError(errors)
         return username
 
 

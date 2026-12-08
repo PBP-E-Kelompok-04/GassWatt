@@ -73,5 +73,4 @@ urlpatterns = [
     path("profile/username/", views.update_username, name="update_username"),
     path("profile/avatar/", views.update_avatar, name="update_avatar"),
     path("profile/password/", views.change_password, name="change_password"),
-    path("admin-portal/faq/<int:faq_id>/delete/", views.delete_faq, name="delete_faq"),
 ]

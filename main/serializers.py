@@ -103,4 +103,4 @@ class FAQSerializer(serializers.ModelSerializer):
             "answer",
             "order",
         ]
-        read_only_fields = fields
+        read_only_fields = ["id"]

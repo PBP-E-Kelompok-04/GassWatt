@@ -253,7 +253,7 @@ def electricity_detail(request, survey_id):
 @permission_classes([IsAuthenticated])
 def reusable_list(request):
     if request.method in ("GET", "HEAD"):
-        surveys = ReusableSurvey.objects.filter(
+        surveys = ReusableItemSurvey.objects.filter(
             user=request.user
         ).order_by("-created_at")
 
@@ -287,7 +287,7 @@ def reusable_list(request):
 @permission_classes([IsAuthenticated])
 def reusable_detail(request, survey_id):
     survey = get_object_or_404(
-        ReusableSurvey,
+        ReusableItemSurvey,
         id=survey_id,
         user=request.user,
     )
@@ -375,26 +375,18 @@ def faq_detail(request, faq_id):
     faq = get_object_or_404(FAQ, id=faq_id)
 
     if request.method == "GET":
-        if not faq.is_active and (not request.user.is_authentivated or not request.user.is_superuser):
+        if not faq.is_active and not request.user.is_superuser:
             return Response(
-                {
-                    "status": "error",
-                    "message": "FAQ tidak ditemukan."
-                },
+                {"status": "error", "message": "FAQ tidak ditemukan."},
                 status=status.HTTP_404_NOT_FOUND,
             )
+        return Response({"status": "success", "data": FAQSerializer(faq).data})
 
-        serializer = FAQSerializer(faq)
-        return Response({"status": "success", "data": serializer.data})
-    
-    if not request.user.is_authentivated or not request.user.is_superuser:
+    if not request.user.is_superuser:
         return Response(
-                {
-                    "status": "error",
-                    "message": "Hanya admin yang dapat mengelola FAQ.",
-                },
-                status=status.HTTP_403_FORBIDDEN,
-            )
+            {"status": "error", "message": "Hanya admin yang dapat mengelola FAQ."},
+            status=status.HTTP_403_FORBIDDEN,
+        )
 
     if request.method in ("PUT", "PATCH"):
         serializer = FAQSerializer(

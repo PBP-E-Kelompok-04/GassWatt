@@ -837,8 +837,33 @@ def admin_user_list(request):
     if query:
         users = users.filter(username__icontains=query) | users.filter(email__icontains=query)
 
-    serializer = AdminUserSerializer(users, many=True)
-    return Response({"status": "success", "data": serializer.data})
+    user_list = []
+    for u in users:
+        e_electricity = (
+            ElectricitySurvey.objects.filter(user=u).aggregate(s=Sum("daily_emission_co2"))["s"] or 0
+        )
+        e_transport = (
+            TransportationSurvey.objects.filter(user=u).aggregate(s=Sum("daily_emission_co2"))["s"] or 0
+        )
+        e_reusable = (
+            ReusableItemSurvey.objects.filter(user=u).aggregate(s=Sum("daily_emission_co2"))["s"] or 0
+        )
+        total_emission = round(float(e_electricity) + float(e_transport) + float(e_reusable), 1)
+
+        user_list.append({
+            "id": u.id,
+            "username": u.username,
+            "full_name": u.get_full_name() or u.username,
+            "email": u.email or "-",
+            "is_staff": u.is_staff,
+            "is_superuser": u.is_superuser,
+            "role": "Admin" if (u.is_staff or u.is_superuser) else "Pengguna",
+            "total_emission": total_emission,
+            "is_active": u.is_active,
+            "is_self": u.id == request.user.id,
+        })
+
+    return Response({"status": "success", "data": user_list})
 
 
 @api_view(["DELETE"])

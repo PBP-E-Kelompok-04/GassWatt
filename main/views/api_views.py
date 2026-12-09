@@ -7,7 +7,7 @@ from rest_framework.decorators import (
 from rest_framework.permissions import IsAuthenticated, AllowAny
 from rest_framework.response import Response
 from django.contrib.auth import get_user_model
-from django.db.models import Sum, Max
+from django.db.models import Q, Sum, Max
 from datetime import timedelta
 from django.utils import timezone
 
@@ -753,6 +753,15 @@ def admin_dashboard_summary(request):
     total_emission = round(transport_co2 + electricity_co2 + reusable_co2, 2)
 
     today = timezone.localdate()
+
+    today_activities = (
+        TransportationSurvey.objects.filter(created_at__date=today).count()
+        + ElectricitySurvey.objects.filter(created_at__date=today).count()
+        + ReusableItemSurvey.objects.filter(created_at__date=today).count()
+        + SavedLocation.objects.filter(created_at__date=today).count()
+    )
+    user_locations = SavedLocation.objects.count()
+
     trend = []
     for i in range(6, -1, -1):
         day = today - timedelta(days=i)
@@ -770,6 +779,35 @@ def admin_dashboard_summary(request):
             "emission": round(day_trans + day_elec + day_reuse, 2),
         })
 
+    # 1. Tren Aktivitas 7 Hari Terakhir (Daily)
+    days_map = {0: "Sen", 1: "Sel", 2: "Rab", 3: "Kam", 4: "Jum", 5: "Sab", 6: "Min"}
+    daily_trend = []
+    for i in range(6, -1, -1):
+        day = today - timedelta(days=i)
+        act_count = (
+            TransportationSurvey.objects.filter(created_at__date=day).count()
+            + ElectricitySurvey.objects.filter(created_at__date=day).count()
+            + ReusableItemSurvey.objects.filter(created_at__date=day).count()
+            + SavedLocation.objects.filter(created_at__date=day).count()
+        )
+        daily_trend.append({
+            "label": f"{days_map[day.weekday()]} ({day.day})",
+            "value": act_count,
+        })
+
+    # 2. Tren Pertumbuhan Pengguna Tahun Ini (Monthly)
+    months_labels = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"]
+    monthly_trend = []
+    for month in range(1, 13):
+        user_count = User.objects.filter(
+            date_joined__year__lte=today.year,
+            date_joined__month__lte=month,
+        ).count()
+        monthly_trend.append({
+            "label": months_labels[month - 1],
+            "value": user_count,
+        })
+
     return Response({
         "status": "success",
         "metrics": {
@@ -777,12 +815,16 @@ def admin_dashboard_summary(request):
             "active_users": active_users,
             "total_faqs": total_faqs,
             "total_emission_co2": total_emission,
+            "today_activities": today_activities,
+            "user_locations": user_locations,
             "breakdown": {
                 "transportation": round(transport_co2, 2),
                 "electricity": round(electricity_co2, 2),
                 "reusable": round(reusable_co2, 2),
             },
             "trend": trend,
+            "daily_trend": daily_trend,
+            "monthly_trend": monthly_trend,
         },
     })
 
